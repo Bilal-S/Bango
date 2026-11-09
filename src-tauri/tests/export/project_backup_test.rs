@@ -1553,3 +1553,185 @@ fn cloud_row_restore_precedence_ignores_llm_backend() {
         bango_lib::llm::backend::LlmBackend::BangoAi
     );
 }
+
+/// GitHub issue #4: tags whose names are purely numeric (e.g. Zotero year
+/// keywords "2020"/"2021") crashed restore with
+/// `UNIQUE constraint failed: tags.name` because `serialize_table`'s JSON-first
+/// TEXT parsing exported them as bare JSON numbers and `get_str`'s `.as_str()`
+/// read every one of them back as "".
+#[test]
+fn export_import_round_trips_numeric_tag_names() {
+    let conn = setup_db();
+
+    conn.execute(
+        "INSERT INTO tags (id, name, source) VALUES ('tag-num-1', '2020', 'ris_keyword')",
+        [],
+    )
+    .expect("seed numeric tag 1");
+    conn.execute(
+        "INSERT INTO tags (id, name, source) VALUES ('tag-num-2', '2021', 'ris_keyword')",
+        [],
+    )
+    .expect("seed numeric tag 2");
+    conn.execute(
+        "INSERT INTO tags (id, name, source) VALUES ('tag-normal', 'ml', 'user_created')",
+        [],
+    )
+    .expect("seed normal tag");
+
+    let a = article_repo::insert_article(&conn, &new_article("Numeric Tags Article"))
+        .expect("insert article");
+    article_repo::move_to_working(&conn, &a.id).expect("move to working");
+    conn.execute(
+        "INSERT INTO article_tags (article_id, tag_id) VALUES (?1, 'tag-num-1'), (?1, 'tag-num-2')",
+        params![a.id],
+    )
+    .expect("seed article_tags");
+
+    let json = export_project(&conn).expect("export");
+
+    // Exported tag names must be JSON strings, not bare numbers: a bare `2020`
+    // cannot be read back by `.as_str()` on import (the issue-#4 root cause).
+    let parsed: serde_json::Value = serde_json::from_str(&json).expect("JSON parse");
+    let names: Vec<String> = parsed["tags"]
+        .as_array()
+        .expect("tags array")
+        .iter()
+        .map(|t| {
+            t["name"]
+                .as_str()
+                .unwrap_or_else(|| panic!("tag name must be a JSON string, got: {t}"))
+                .to_string()
+        })
+        .collect();
+    assert_eq!(names.len(), 3);
+
+    // Restore into a fresh (empty) DB must succeed with names + links intact.
+    let conn2 = setup_db();
+    import_project(&conn2, &json).expect("import must succeed (issue #4 crash)");
+
+    let restored: Vec<String> = {
+        let mut stmt = conn2.prepare("SELECT name FROM tags ORDER BY name").expect("prepare");
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0)).expect("query");
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    assert_eq!(restored, vec!["2020".to_string(), "2021".to_string(), "ml".to_string()]);
+
+    let link_count: i64 = conn2
+        .query_row("SELECT COUNT(*) FROM article_tags", [], |row| row.get(0))
+        .expect("count article_tags");
+    assert_eq!(link_count, 2);
+}
+
+/// The legacy emitted shape (Bango 3.5.4 backups): `serialize_table` parsed
+/// scalar TEXT as JSON, so purely numeric tag names appear as bare JSON
+/// numbers. Restoring such an existing backup must succeed (GitHub issue #4)
+/// and coerce the scalars back to their TEXT form.
+#[test]
+fn import_numeric_tag_names_from_v3_backup() {
+    let conn = setup_db();
+
+    // Hand-crafted in the legacy shape: `"name": 2020` (bare number),
+    // `"name": true` (bare boolean), numeric audit details.
+    let backup = r#"{
+        "metadata": {
+            "specVersion": "3.0",
+            "exportedAt": "2026-01-01T00:00:00Z",
+            "appName": "Bango",
+            "appVersion": "3.5.4"
+        },
+        "researchAims": [],
+        "criteria": [],
+        "articles": [],
+        "tags": [
+            { "id": "tag-a", "name": 2020, "source": "ris_keyword" },
+            { "id": "tag-b", "name": 2021, "source": "ris_keyword" },
+            { "id": "tag-c", "name": "ml", "source": "user_created" },
+            { "id": "tag-d", "name": true, "source": "ris_keyword" }
+        ],
+        "labels": [],
+        "articleTags": [],
+        "articleLabels": [],
+        "auditEntries": [
+            {
+                "id": "sys-num-1",
+                "articleId": null,
+                "timestamp": "2026-01-01T00:00:00Z",
+                "action": "error",
+                "details": 404,
+                "source": "system"
+            }
+        ],
+        "llmConfig": null
+    }"#;
+
+    import_project(&conn, backup)
+        .expect("import must succeed (issue #4: UNIQUE constraint failed: tags.name)");
+
+    let names: Vec<String> = {
+        let mut stmt = conn.prepare("SELECT name FROM tags ORDER BY name").expect("prepare");
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0)).expect("query");
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    assert_eq!(
+        names,
+        vec!["2020".to_string(), "2021".to_string(), "ml".to_string(), "true".to_string()]
+    );
+
+    // Numeric audit details must coerce back to text, not bind NULL.
+    let details: String = conn
+        .query_row("SELECT details FROM audit_entries WHERE id = 'sys-num-1'", [], |r| r.get(0))
+        .expect("query details");
+    assert_eq!(details, "404");
+}
+
+/// Article/reference-paper TEXT columns (volume, issue, start_page, end_page)
+/// are almost always purely numeric, so the JSON-first TEXT parse emitted them
+/// as bare numbers and the import silently bound NULL. They must round-trip.
+#[test]
+fn export_import_preserves_numeric_text_fields() {
+    let conn = setup_db();
+
+    let mut article = new_article("Numeric Fields Article");
+    article.volume = Some("30".to_string());
+    article.issue = Some("4".to_string());
+    article.start_page = Some("123".to_string());
+    article.end_page = Some("124".to_string());
+    let a = article_repo::insert_article(&conn, &article).expect("insert article");
+    article_repo::move_to_working(&conn, &a.id).expect("move to working");
+
+    conn.execute(
+        "INSERT INTO reference_papers (id, title, authors, volume, issue, start_page, end_page, match_status, created_at, updated_at) \
+         VALUES ('rp-num-1', 'Numeric Ref Paper', '[\"Author\"]', '12', '2', '55', '71', 'unmatched', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        [],
+    )
+    .expect("seed reference paper");
+
+    let json = export_project(&conn).expect("export");
+    let conn2 = setup_db();
+    import_project(&conn2, &json).expect("import");
+
+    let (volume, issue, start_page, end_page): (String, String, String, String) = conn2
+        .query_row(
+            "SELECT volume, issue, start_page, end_page FROM articles WHERE id = ?1",
+            params![a.id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .expect("query article numeric fields");
+    assert_eq!(
+        (volume.as_str(), issue.as_str(), start_page.as_str(), end_page.as_str()),
+        ("30", "4", "123", "124")
+    );
+
+    let (rp_volume, rp_issue, rp_start, rp_end): (String, String, String, String) = conn2
+        .query_row(
+            "SELECT volume, issue, start_page, end_page FROM reference_papers WHERE id = 'rp-num-1'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .expect("query reference paper numeric fields");
+    assert_eq!(
+        (rp_volume.as_str(), rp_issue.as_str(), rp_start.as_str(), rp_end.as_str()),
+        ("12", "2", "55", "71")
+    );
+}

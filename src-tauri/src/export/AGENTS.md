@@ -96,6 +96,22 @@ passes plain strings through for old/hand-edited backups. Tested in
 `import_full_text_ai_summary_string_shape_passthrough`); inventory at
 `docs/test-plans/exim-tests.md`.
 
+#### Scalar-TEXT round-trip (GitHub issue #4)
+
+`serialize_table`'s JSON-first TEXT parse must keep the parsed value ONLY when
+it is an Object or Array (blob/array columns: `full_text_ai_summary`,
+`authors`, `keywords`, `ris_extras`, matched-criteria). Scalar TEXT (`2020`,
+`true`, `1.5`) must stay JSON strings: bare JSON scalars cannot be read back
+by `.as_str()` on import. In Bango <= 3.5.4 they were emitted bare, so every
+numeric tag name imported as `""` and collided on `tags.name` UNIQUE
+(`UNIQUE constraint failed: tags.name`), aborting restores of clean backups;
+numeric `volume`/`issue`/`start_page`/`end_page` and audit `details` silently
+bound NULL. Import stays tolerant of that legacy shape: `value_as_text`
+coerces JSON Number/Bool scalars back to text (used by `get_str`,
+`get_str_field`, and the audit `details` read) so existing 3.5.4 backups
+restore. Binding inventory: `docs/test-plans/exim-tests.md` (Scalar-TEXT
+round-trip section).
+
 #### Tag/label color preservation
 
 The `tags` + `labels` import INSERTs include the nullable `color` column

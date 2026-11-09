@@ -174,9 +174,18 @@ fn serialize_table(conn: &Connection, query: &str) -> Result<Vec<serde_json::Val
                 Ok(rusqlite::types::ValueRef::Real(f)) => serde_json::json!(f),
                 Ok(rusqlite::types::ValueRef::Text(s)) => {
                     let text = String::from_utf8_lossy(s).to_string();
-                    // Try to parse as JSON first
-                    serde_json::from_str::<serde_json::Value>(&text)
-                        .unwrap_or_else(|_| serde_json::json!(text))
+                    // JSON-first parse ONLY for genuine JSON-blob/array columns
+                    // (full_text_ai_summary, authors, keywords, ris_extras,
+                    // matched-criteria). Scalar TEXT ("2020", "true", "1.5")
+                    // must stay strings: bare JSON scalars cannot be read back
+                    // by `.as_str()` on import and collided on UNIQUE columns
+                    // (tags.name, GitHub issue #4).
+                    match serde_json::from_str::<serde_json::Value>(&text) {
+                        Ok(
+                            parsed @ (serde_json::Value::Object(_) | serde_json::Value::Array(_)),
+                        ) => parsed,
+                        _ => serde_json::json!(text),
+                    }
                 }
                 Ok(rusqlite::types::ValueRef::Blob(_)) => serde_json::Value::Null,
                 Err(_) => serde_json::Value::Null,
@@ -790,8 +799,8 @@ fn import_audit_entries(tx: &Transaction, backup: &ProjectBackup) -> Result<(), 
         let action = get_str(ae, "action");
         let from_status = get_str_field(ae, "fromStatus", "from_status");
         let to_status = get_str_field(ae, "toStatus", "to_status");
-        let details: Option<String> =
-            ae.get("details").and_then(|v| v.as_str()).map(|s| s.to_string());
+        // Numeric/bool details from old backups coerce back to text (issue #4 class).
+        let details: Option<String> = ae.get("details").and_then(value_as_text);
         let source = get_str(ae, "source");
         tx.execute(
             "INSERT INTO audit_entries (id, article_id, timestamp, action, from_status, to_status, details, source) \
@@ -1102,12 +1111,27 @@ fn import_app_settings(tx: &Transaction, backup: &ProjectBackup) -> Result<(), A
 
 // ── Shared helpers ──────────────────────────────────────────────────────────
 
+/// Coerce a JSON scalar (string/number/bool) back to its TEXT form.
+/// `serialize_table`'s JSON-first TEXT parsing (and Bango <= 3.5.4 backups)
+/// emits scalar-looking TEXT values ("2020", "true") as bare JSON
+/// numbers/booleans, which `.as_str()` cannot read back: every numeric tag
+/// name imported as "" and collided on `tags.name` UNIQUE (GitHub issue #4).
+/// Null/Object/Array stay None (blob/array columns use dedicated paths).
+fn value_as_text(v: &serde_json::Value) -> Option<String> {
+    match v {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        serde_json::Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
 fn get_str(v: &serde_json::Value, key: &str) -> String {
-    v.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string()
+    v.get(key).and_then(value_as_text).unwrap_or_default().to_string()
 }
 
 fn get_str_field(v: &serde_json::Value, camel: &str, snake: &str) -> Option<String> {
-    v.get(camel).or_else(|| v.get(snake)).and_then(|v| v.as_str()).map(|s| s.to_string())
+    v.get(camel).or_else(|| v.get(snake)).and_then(value_as_text)
 }
 
 /// Remap reference paper IDs when INSERT OR IGNORE skips a duplicate (by DOI, then title+authors+year).

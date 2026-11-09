@@ -46,6 +46,26 @@ object back to text instead of reading the field as a string.
 | `src-tauri/tests/export/project_backup_test.rs::export_import_preserves_full_text_ai_summary_json_blob` | A realistic schema_version: 2 blob seeded via `article_repo::set_ai_summary` survives export -> import semantically intact (was silently dropped to NULL because `get_str_field`'s `.as_str()` yields None for JSON objects) |
 | `src-tauri/tests/export/project_backup_test.rs::import_full_text_ai_summary_string_shape_passthrough` | Backups that carry the column as a plain JSON string (old/hand-edited) pass through byte-identically |
 
+## Scalar-TEXT round-trip (`export::project`, GitHub issue #4)
+
+`serialize_table` parses TEXT as JSON first, so Bango <= 3.5.4 backups carry
+purely numeric/boolean TEXT values (tag names like `2020`, `volume` like `30`)
+as bare JSON scalars.
+`.as_str()` cannot read those back: numeric tag names all imported as `""` and
+collided on `tags.name` UNIQUE (`UNIQUE constraint failed: tags.name`),
+aborting the restore of otherwise-clean backups.
+The fix is two-layered:
+export keeps the JSON parse only for Object/Array (blob/array columns) while
+scalar TEXT stays a JSON string, and import coerces JSON Number/Bool scalars
+back to text via `value_as_text` (`get_str` / `get_str_field` / audit
+`details`) so existing 3.5.4 backups restore.
+
+| Test identifier | Assertion |
+|---|---|
+| `src-tauri/tests/export/project_backup_test.rs::export_import_round_trips_numeric_tag_names` | Tags named `2020`/`2021` (+ one normal tag + `article_tags` links) export with names as JSON strings and restore into a fresh DB with names + links intact (before the fix: the exact issue-#4 `UNIQUE constraint failed: tags.name` crash) |
+| `src-tauri/tests/export/project_backup_test.rs::import_numeric_tag_names_from_v3_backup` | A backup in the legacy emitted shape (`"name": 2020` bare JSON numbers/booleans, specVersion 3.0 - existing 3.5.4 backups) imports successfully; names coerce back to `"2020"`/`"2021"`/`"true"` and numeric audit `details` (`404`) coerce back to text instead of NULL |
+| `src-tauri/tests/export/project_backup_test.rs::export_import_preserves_numeric_text_fields` | Article + reference-paper numeric TEXT fields (`volume`/`issue`/`start_page`/`end_page`) survive export -> import intact (were silently NULL because the JSON-first parse emitted them as bare numbers) |
+
 ## Migration heal (`db::migrations::v006`)
 
 | Test identifier | Assertion |
