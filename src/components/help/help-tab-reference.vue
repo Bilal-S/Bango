@@ -587,7 +587,7 @@ watch(
               </li>
               <li>
                 <strong>Capacity Guard:</strong> The system enforces a project capacity limit of
-                <strong>10,000 articles</strong>. Imports that would exceed this threshold are
+                <strong>15,000 articles</strong>. Imports that would exceed this threshold are
                 blocked.
               </li>
               <li>

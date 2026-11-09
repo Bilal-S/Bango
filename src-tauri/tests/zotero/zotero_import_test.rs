@@ -340,12 +340,12 @@ async fn import_zotero_collection_aborts_on_library_version_change() {
 #[tokio::test]
 async fn import_zotero_collection_capacity_guard_surfaces() {
     let conn = test_db();
-    // Fill the library to 9,999 of the 10,000 slots with fast raw inserts
+    // Fill the library to 14,999 of the 15,000 slots with fast raw inserts
     // (no per-article audit/read overhead), then import 2 items: the guard
     // inherited from insert_articles_batch must surface its error.
     {
         let tx = conn.unchecked_transaction().unwrap();
-        for i in 0..9_999 {
+        for i in 0..14_999 {
             tx.execute(
                 "INSERT INTO articles (id, sequence_id, status, title, abstract_text, authors, keywords)
                  VALUES (?1, ?2, 'working', ?3, 'x', '[]', '[]')",
@@ -369,7 +369,7 @@ async fn import_zotero_collection_capacity_guard_surfaces() {
     assert!(err.to_string().contains("slots remain"), "guard surfaces: {err}");
     let count: i64 =
         db.lock().unwrap().query_row("SELECT COUNT(*) FROM articles", [], |r| r.get(0)).unwrap();
-    assert_eq!(count, 9_999, "no partial import");
+    assert_eq!(count, 14_999, "no partial import");
 }
 
 #[tokio::test]

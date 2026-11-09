@@ -11,7 +11,7 @@
 //!    The crash-recovery query `get_stranded_translation_articles` filters on
 //!    `translation_status IN ('queued','running') AND is_translated = 0`,
 //!    which runs on every app startup. Without an index this is a full table
-//!    scan of up to 10,000 rows on a cold cache - especially costly on
+//!    scan of up to 15,000 rows on a cold cache - especially costly on
 //!    Windows where real-time antivirus intercepts every page read. The
 //!    composite index makes that lookup an index range scan.
 //!

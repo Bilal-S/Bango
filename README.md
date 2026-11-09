@@ -35,7 +35,7 @@ Responses will be on an availability basis (takes some time).
 
 | | Feature | |
 |---|---|---|
-| 📥 | **RIS & BibTeX Import** | Multi-file import, 30+ metadata fields, 10,000 article capacity guard, valid RIS export with AI annotations |
+| 📥 | **RIS & BibTeX Import** | Multi-file import, 30+ metadata fields, 15,000 article capacity guard, valid RIS export with AI annotations |
 | 🧭 | **OpenAlex Discovery** | Search 300M+ scholarly works with filters or LLM Smart Search, import with OA PDF download and optional reference harvest |
 | 🔁 | **Zotero Integration** | Import collections with attachments from a running Zotero client, and export articles back via DOI diff |
 | 🔍 | **Intelligent Deduplication** | DOI, title, year, author matching with Levenshtein similarity and manual review |
@@ -256,7 +256,7 @@ Users can manually override AI decisions and move articles freely between Workin
 
 - Import **RIS** and **BibTeX** bibliography files with full metadata (title, abstract, authors, year, DOI, journal, keywords, and more)
 - Import multiple files into a single project with automatic re-deduplication
-- **Capacity guard**: enforces a 10,000 article project limit; imports that would exceed this are blocked
+- **Capacity guard**: enforces a 15,000 article project limit; imports that would exceed this are blocked
 - Preview parsed records and manually deselect individual articles before confirming import
 - Export the included list in valid RIS format, with AI-generated tags (`KW`), reasoning notes (`N1`), user notes (`NO`), and inclusion/exclusion labels (`C1` as JSON)
 - Full project export/import as a single `.bango.json` file (API keys excluded; bibliometrics, wiki content, and AI summaries are regenerable and excluded)

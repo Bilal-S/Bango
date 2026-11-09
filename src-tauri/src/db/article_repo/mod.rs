@@ -59,7 +59,7 @@ use crate::error::AppError;
 use crate::models::article::{AiDecision, Article, ArticleStatus};
 
 /// Project-wide hard cap (see `docs/bango-v5-spec.md` §3.1).
-pub(super) const MAX_ARTICLES: usize = 10_000;
+pub(super) const MAX_ARTICLES: usize = 15_000;
 
 /// Shared SELECT base for the `articles` table. Includes `tags`/`labels` correlated
 /// subqueries as JSON. All article read functions compose their SQL by appending a

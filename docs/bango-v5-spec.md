@@ -95,7 +95,7 @@ The SQLite schema consists of the following primary tables. All IDs are UUID str
 * **Validation Rules**: Articles missing `title`, `abstractText` (fallback to `N2` if `AB` empty), or `authors` are flagged and skipped. Collapsible, grouped error summaries in the UI.
 * **Exclusion**: Users can review parsed metadata and manually deselect individual articles before confirming import.
 * **Early duplicate signal (all formats)**: every preview (RIS, BibTeX, Zotero) checks the valid records' DOIs against the current library (canonical, case-insensitive) and the review step shows a "Duplicates" stat beside Valid/Skipped when any match, carrying a "Skip" checkbox (default on). When enabled, exactly those DOI-identified library duplicates are dropped before insert (reported as a skippedDuplicates count on the complete step); unchecking imports them as before. The confirm button's "Import n Articles" count subtracts exactly the duplicates Skip will drop (restoring them when unchecked), never double-subtracting manually removed rows. Everything else - within-file duplicates and every other dedup strategy - always still flows to the classify phase unchanged.
-* **Capacity Guard**: Prevents import exceeding the 10,000 total article project limit.
+* **Capacity Guard**: Prevents import exceeding the 15,000 total article project limit.
 
 #### 3.1.1 Zotero Import (local API)
 Direct import from a locally running Zotero desktop client via its local HTTP API (`http://localhost:23119/api/`, API version 3, localhost only, read-only until Confirm).
